@@ -202,3 +202,66 @@ def test_health_status_non_json_200_is_ready(pm):
     import httpx
 
     assert pm._health_status(httpx.Response(200, text="OK")) == "ready"
+
+
+# ---------------------------------------------------------------------------
+# Worker exit after READY — reap instead of serving 500 forever
+# ---------------------------------------------------------------------------
+
+
+class _ExitedProc:
+    """A Popen stand-in for a worker that has already exited."""
+
+    pid = 4242
+
+    def __init__(self, code=-9):
+        self.returncode = code
+
+    def poll(self):
+        return self.returncode
+
+
+def _make_ready(pm, model="test-text-model", proc=None):
+    pm._active_model = model
+    pm._state = pm.ModelState.READY
+    pm._process = proc or _ExitedProc()
+
+
+def test_get_status_reaps_exited_worker(pm):
+    _make_ready(pm)
+    status = pm.get_status()
+    assert status["state"] == "idle"
+    assert status["pid"] is None
+    assert status["active_model"] is None
+
+
+def test_reap_leaves_live_worker_alone(pm):
+    class Live:
+        pid = 1
+
+        def poll(self):
+            return None
+
+    _make_ready(pm, proc=Live())
+    assert pm._reap_exited_worker() is False
+    assert pm._state == pm.ModelState.READY
+
+
+@pytest.mark.asyncio
+async def test_ensure_model_reloads_after_worker_exit(pm, monkeypatch):
+    """A worker that died after READY must be reloaded on the next request, not proxied to."""
+    _make_ready(pm)
+    switched = []
+
+    async def fake_switch(model_name):
+        switched.append(model_name)
+        pm._active_model = model_name
+        pm._state = pm.ModelState.READY
+        pm._process = None
+
+    monkeypatch.setattr(pm, "_switch_model", fake_switch)
+    cold = await pm.ensure_model("test-text-model")
+    assert switched == ["test-text-model"]
+    assert cold is True
+    # No failure cooldown: the crash is not a load failure.
+    assert pm._failure_cooldown_remaining("test-text-model") == 0
