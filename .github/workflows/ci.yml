@@ -43,6 +43,10 @@ jobs:
   build:
     runs-on: macos-latest
     needs: test
+    env:
+      # Unpinned, uv picks the newest interpreter on the runner, which can be
+      # ahead of what binary deps (pyo3-based wheels) support.
+      UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v4
 
