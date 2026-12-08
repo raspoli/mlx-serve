@@ -174,7 +174,7 @@ Only applies to `text` and `vision` model types. Ignored for `embedding`, `tts`,
 
 ### `max_kv_cache_size` (optional)
 
-KV cache token capacity for prompt caching, passed to the subprocess as `--max-kv-cache-size`. Controls how many tokens of KV state (attention key/value pairs) are retained in memory between requests. When a cached prefix is reused across requests, the model skips recomputing those tokens — reducing latency and improving throughput.
+KV cache token capacity for prompt caching. Controls how many tokens of KV state (attention key/value pairs) are retained in memory between requests. When a cached prefix is reused across requests, the model skips recomputing those tokens — reducing latency and improving throughput. For `vision` models the value is passed to `mlx_vlm.server` as `--max-kv-size`; `mlx_lm.server` has no token-based equivalent, so the setting is ignored for `text` models with a startup warning.
 
 Defaults to `0` (no limit — the model retains as much KV state as fits in unified memory).
 
@@ -186,7 +186,7 @@ Defaults to `0` (no limit — the model retains as much KV state as fits in unif
   max_kv_cache_size: 8192    # cap KV cache at 8192 tokens to bound memory usage
 ```
 
-Only applies to `text` and `vision` model types. Setting a value limits the memory footprint of the KV cache — useful when running large models close to the unified memory limit.
+Only applies to `vision` models. Setting a value limits the memory footprint of the KV cache — useful when running large models close to the unified memory limit.
 
 ### API key authentication (environment variable)
 

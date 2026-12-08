@@ -132,3 +132,37 @@ async def test_switch_emits_downloading_event_when_not_cached(pm, monkeypatch):
     downloading = events.get_events(event_type="model.downloading")
     assert any(e["model"] == "test-text-model" for e in downloading)
     assert pm._state == pm.ModelState.DOWNLOADING
+
+
+def test_build_command_uses_max_kv_size_for_vision(pm, monkeypatch, tmp_path):
+    """Vision models get mlx_vlm's --max-kv-size, never --max-kv-cache-size."""
+    exe = tmp_path / "mlx_vlm.server"
+    exe.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(pm, "_MLX_VLM_SERVER", exe)
+
+    cfg = pm.config.ModelConfig(
+        name="vision-model", type="vision", hf_path="/models/vision", max_kv_cache_size=4096
+    )
+    cmd = pm._build_command(cfg)
+
+    assert cmd[cmd.index("--max-kv-size") + 1] == "4096"
+    assert "--max-kv-cache-size" not in cmd
+
+
+def test_build_command_ignores_kv_cap_for_text(pm, monkeypatch, tmp_path, caplog):
+    """mlx_lm.server has no token-based KV cap, so the flag must be omitted."""
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    exe = tmp_path / "mlx_lm.server"
+    exe.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(pm, "_MLX_LM_SERVER", exe)
+
+    cfg = pm.config.ModelConfig(
+        name="text-model", type="text", hf_path="/models/text", max_kv_cache_size=4096
+    )
+    cmd = pm._build_command(cfg)
+
+    assert "--max-kv-size" not in cmd
+    assert "--max-kv-cache-size" not in cmd
+    assert "max_kv_cache_size is ignored" in caplog.text

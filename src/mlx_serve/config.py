@@ -58,7 +58,7 @@ class ModelConfig:
     hf_path: str
     context_length: int = 0  # max output tokens per response (--max-tokens); 0 = server default
     max_kv_cache_size: int = (
-        0  # KV cache token capacity for prompt caching (--max-kv-cache-size); 0 = model default
+        0  # KV cache token capacity for prompt caching (vision: --max-kv-size; ignored for text)
     )
     extra_body: dict = field(
         default_factory=dict
