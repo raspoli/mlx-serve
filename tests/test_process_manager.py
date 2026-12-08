@@ -166,3 +166,39 @@ def test_build_command_ignores_kv_cap_for_text(pm, monkeypatch, tmp_path, caplog
     assert "--max-kv-size" not in cmd
     assert "--max-kv-cache-size" not in cmd
     assert "max_kv_cache_size is ignored" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Readiness gate — /health 200 is not enough while mlx_vlm is preloading
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (200, {"status": "ok"}, "ready"),  # mlx_lm / older mlx_vlm: no readiness fields
+        (200, {"model_ready": True, "preload_in_progress": False}, "ready"),
+        (200, {"model_ready": False, "preload_in_progress": True}, "loading"),
+        (200, {"model_ready": False, "preload_in_progress": False}, "loading"),
+        (
+            200,
+            {
+                "model_ready": False,
+                "preload_in_progress": False,
+                "preload_failures": {"default": {"error": "boom"}},
+            },
+            "failed",
+        ),
+        (503, {"model_ready": True}, "loading"),
+    ],
+)
+def test_health_status(pm, status, body, expected):
+    import httpx
+
+    assert pm._health_status(httpx.Response(status, json=body)) == expected
+
+
+def test_health_status_non_json_200_is_ready(pm):
+    import httpx
+
+    assert pm._health_status(httpx.Response(200, text="OK")) == "ready"
