@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Vision models with `max_kv_cache_size` set no longer fail to load: the value is passed to `mlx_vlm.server` as `--max-kv-size`; it is ignored with a warning for text models (#3)
+- A model is only marked READY once `mlx_vlm.server` reports `model_ready`, so the first requests after a cold start no longer return 503 (#4)
+- Upstream errors on streaming chat completions are returned with their real status code instead of an empty 200 stream
+- A model worker that exits after becoming READY (crash, OOM kill, external kill) is now reaped on the next request, status read or watcher tick, and the model reloads; previously the manager kept reporting READY with the stale pid and every proxied request failed with 500.
+
 ## [0.3.0] - 2026-10-11
 
 ### Added
@@ -16,11 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /v1/decisions` — still served as an alias of `/v1/systemone`; migrate callers
 
 ## [0.2.0] - 2026-09-22
-
-### Fixed
-
-- A model worker that exits after becoming READY (crash, OOM kill, external kill) is now reaped on the next request, status read or watcher tick, and the model reloads; previously the manager kept reporting READY with the stale pid and every proxied request failed with 500.
-
 
 ### Added
 
