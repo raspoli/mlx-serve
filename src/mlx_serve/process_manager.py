@@ -220,6 +220,26 @@ async def _terminate_current() -> None:
         )
 
 
+def _health_status(resp: httpx.Response) -> str:
+    """Classify a subprocess /health response as "ready", "loading" or "failed".
+
+    mlx_vlm.server (>=0.8) answers 200 while it is still preloading the model
+    and reports the real state in ``model_ready`` / ``preload_in_progress``.
+    Servers without those fields (mlx_lm, older mlx_vlm) are ready on any 200.
+    """
+    if resp.status_code != 200:
+        return "loading"
+    try:
+        body = resp.json()
+    except ValueError:
+        return "ready"
+    if not isinstance(body, dict) or body.get("model_ready", True):
+        return "ready"
+    if not body.get("preload_in_progress") and body.get("preload_failures"):
+        return "failed"
+    return "loading"
+
+
 async def _health_check_loop() -> None:
     """Poll /health every 2s until READY or startup timeout."""
     global _state
@@ -259,7 +279,14 @@ async def _health_check_loop() -> None:
                     f"http://127.0.0.1:{config.MLX_PORT}/health",
                     timeout=2,
                 )
-                if resp.status_code == 200:
+                health = _health_status(resp)
+                if health == "failed" and _process is not None:
+                    # Preload failed but the server stays up; kill it so the
+                    # next iteration reports the failure instead of waiting
+                    # out the full readiness timeout.
+                    logger.error(f"Model {_active_model} preload failed: {resp.text[:500]}")
+                    _process.terminate()
+                if health == "ready":
                     _state = ModelState.READY
                     _ready_event.set()
                     _clear_failure()
