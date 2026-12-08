@@ -131,7 +131,20 @@ def _build_command(model_cfg: config.ModelConfig) -> list[str]:
     if model_cfg.context_length > 0:
         cmd += ["--max-tokens", str(model_cfg.context_length)]
     if model_cfg.max_kv_cache_size > 0:
-        cmd += ["--max-kv-cache-size", str(model_cfg.max_kv_cache_size)]
+        if model_cfg.type == "vision":
+            # mlx_vlm.server exposes the token-based cap as --max-kv-size.
+            cmd += ["--max-kv-size", str(model_cfg.max_kv_cache_size)]
+        else:
+            # mlx_lm.server has no token-based KV cache cap (it only offers
+            # --prompt-cache-size and --prompt-cache-bytes), so passing the
+            # old --max-kv-cache-size flag made the subprocess exit with
+            # "unrecognized arguments" and every request fail with a 503.
+            logger.warning(
+                "max_kv_cache_size is ignored for %s model %r: "
+                "mlx_lm.server does not expose a token-based KV cache cap",
+                model_cfg.type,
+                model_cfg.name,
+            )
     return cmd
 
 
