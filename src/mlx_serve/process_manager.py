@@ -94,6 +94,8 @@ def _failure_cooldown_remaining(model_name: str) -> float:
 
 def _is_model_cached(model_cfg: config.ModelConfig) -> bool:
     """Return True if the model's weights are already in the HuggingFace cache."""
+    if model_cfg.command:
+        return True  # the external server finds its own weights
     try:
         from huggingface_hub import try_to_load_from_cache
         from huggingface_hub.file_download import _CACHED_NO_EXIST
@@ -112,6 +114,13 @@ def _readiness_timeout(model_cfg: config.ModelConfig) -> int:
 
 
 def _build_command(model_cfg: config.ModelConfig) -> list[str]:
+    if model_cfg.command:
+        args = [
+            arg.replace("{port}", str(config.MLX_PORT)).replace("{hf_path}", model_cfg.hf_path)
+            for arg in model_cfg.command
+        ]
+        args[0] = str(pathlib.Path(args[0]).expanduser())
+        return args
     executable = _MLX_VLM_SERVER if model_cfg.type == "vision" else _MLX_LM_SERVER
     if not executable.exists():
         pkg = "mlx-vlm" if model_cfg.type == "vision" else "mlx-lm"
@@ -220,13 +229,17 @@ async def _terminate_current() -> None:
         )
 
 
-def _health_status(resp: httpx.Response) -> str:
+def _health_status(resp: httpx.Response, external: bool = False) -> str:
     """Classify a subprocess /health response as "ready", "loading" or "failed".
 
     mlx_vlm.server (>=0.8) answers 200 while it is still preloading the model
     and reports the real state in ``model_ready`` / ``preload_in_progress``.
     Servers without those fields (mlx_lm, older mlx_vlm) are ready on any 200.
+    An external ``command`` server may have no /health route, so any answer below 500
+    means it is listening.
     """
+    if external:
+        return "ready" if resp.status_code < 500 else "loading"
     if resp.status_code != 200:
         return "loading"
     try:
@@ -312,7 +325,7 @@ async def _health_check_loop() -> None:
                     f"http://127.0.0.1:{config.MLX_PORT}/health",
                     timeout=2,
                 )
-                health = _health_status(resp)
+                health = _health_status(resp, bool(model_cfg and model_cfg.command))
                 if health == "failed" and _process is not None:
                     # Preload failed but the server stays up; kill it so the
                     # next iteration reports the failure instead of waiting
@@ -416,14 +429,26 @@ async def _switch_model(model_name: str) -> None:
         _stderr_log_path = _LOG_DIR / f"{model_name}.log"
         _stderr_log_handle = _stderr_log_path.open("w")
 
-        cmd = _build_command(model_cfg)
-        logger.info(f"Spawning: {' '.join(cmd)}")
-
-        _process = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=_stderr_log_handle,
-        )
+        try:
+            cmd = _build_command(model_cfg)
+            logger.info(f"Spawning: {' '.join(cmd)}")
+            _process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=_stderr_log_handle,
+            )
+        except (OSError, RuntimeError) as exc:
+            # Never started: without this the state stays LOADING and the next request hangs.
+            _stderr_log_handle.close()
+            _stderr_log_handle = None
+            _state = ModelState.IDLE
+            _active_model = None
+            events.emit(
+                events.EventType.MODEL_FAILED,
+                model=model_name,
+                detail={"reason": "spawn_failed", "error": str(exc)},
+            )
+            raise RuntimeError(f"Could not start the server for {model_name}: {exc}") from exc
 
         events.emit(
             events.EventType.MODEL_LOADING,

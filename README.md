@@ -93,7 +93,7 @@ curl http://localhost:8095/v1/models
 | `embedding` | `mlx-embeddings` in-process | `/v1/embeddings` | `["embedding"]` |
 | `tts` | `mlx-audio` in-process | `/v1/audio/speech` | `["audio_speech"]` |
 | `stt` | `mlx-whisper` in-process | `/v1/audio/transcriptions` | `["audio_transcription"]` |
-| `decision` | `laya_mlx` in-process | `/v1/systemone` | `["decision"]` |
+| `decision` | `laya_mlx` in-process, or an external server via `command` | `/v1/systemone` | `["decision"]` |
 
 ---
 
@@ -170,6 +170,16 @@ curl http://localhost:8095/v1/systemone \
 ```
 
 Returns typed answers with probabilities — no token-by-token decoding, no streaming.
+
+Other decision models run on their own server. Give the entry a `command`; mlx-serve spawns it on demand and forwards the request:
+
+```yaml
+- name: d3-mini
+  type: decision
+  hf_path: vllm-sr/d3-mini
+  command: omlx serve --port {port}   # {port} and {hf_path} are filled in
+  upstream_model: d3-mini             # name that server knows the model by
+```
 
 ---
 

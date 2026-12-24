@@ -301,7 +301,7 @@ async def load_model(request: Request) -> dict:
     keep_alive = _parse_keep_alive(body.get("keep_alive"))
     model_cfg = config.MODELS[model_name]
 
-    if model_cfg.type in ("text", "vision"):
+    if model_cfg.uses_subprocess:
         if keep_alive is not None:
             process_manager.set_keep_alive(keep_alive)
         await inline_manager.unload()
@@ -904,7 +904,8 @@ async def get_memory_timeline(last_n: int = 60) -> dict:
 @router.post("/decisions", deprecated=True)
 async def systemone(request: Request) -> dict:
     """
-    Run a typed decision (Laya) model.
+    Run a typed decision model: Laya in-process, or an external server when the
+    model has a `command` (the request body is then forwarded to it unchanged).
 
     Served at POST /v1/systemone. POST /v1/decisions is a deprecated alias
     (same handler) kept for existing callers.
@@ -963,17 +964,41 @@ async def systemone(request: Request) -> dict:
             },
         )
 
-    keep_alive = _parse_keep_alive(body.get("keep_alive"))
+    model_cfg = config.MODELS[model_name]
+    manager = process_manager if model_cfg.command else inline_manager
+    keep_alive = _parse_keep_alive(body.pop("keep_alive", None))
     if keep_alive is not None:
-        inline_manager.set_keep_alive(keep_alive)
+        manager.set_keep_alive(keep_alive)
 
     logger.info(
         f"POST /v1/systemone model={model_name} state_len={len(str(state))} questions={len(questions)}"
     )
     request_start = time.monotonic()
 
-    await process_manager.unload()
-    result = await inline_manager.generate_decision(model_name, state, questions)
+    status_code = 200
+    cold_start = False
+    if model_cfg.command:
+        await inline_manager.unload()
+        try:
+            cold_start = await process_manager.ensure_model(model_name)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=503, detail={"error": {"message": str(exc), "code": 503}}
+            ) from exc
+        body["model"] = model_cfg.upstream_model or model_cfg.hf_path
+        try:
+            resp = await _HTTP_CLIENT.post(
+                f"http://127.0.0.1:{config.MLX_PORT}/v1/systemone", json=body
+            )
+            result, status_code = resp.json(), resp.status_code
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"error": {"message": f"Decision server error: {exc}", "code": 502}},
+            ) from exc
+    else:
+        await process_manager.unload()
+        result = await inline_manager.generate_decision(model_name, state, questions)
 
     total_ms = (time.monotonic() - request_start) * 1000
     metrics.record_request(
@@ -984,9 +1009,15 @@ async def systemone(request: Request) -> dict:
             timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             started_at=request_start,
             total_duration_ms=round(total_ms, 1),
-            status_code=200,
+            status_code=status_code,
+            cold_start=cold_start,
         )
     )
+
+    if status_code >= 400:
+        return JSONResponse(content=result, status_code=status_code)
+    if model_cfg.command:
+        result["model"] = model_name  # not the name the external server uses
 
     return {
         "object": "decision",

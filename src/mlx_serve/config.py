@@ -9,6 +9,7 @@ Config discovery order:
 """
 
 import os
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -63,6 +64,14 @@ class ModelConfig:
     extra_body: dict = field(
         default_factory=dict
     )  # default request-body params merged into forwarded chat/completions requests (client values win)
+    command: list[str] = field(
+        default_factory=list
+    )  # decision only: external server to spawn instead of laya_mlx; {port} and {hf_path} are filled in
+    upstream_model: str = ""  # "model" value sent to that server; defaults to hf_path
+
+    @property
+    def uses_subprocess(self) -> bool:
+        return self.type in ("text", "vision") or bool(self.command)
 
 
 @dataclass
@@ -89,6 +98,13 @@ def _load() -> tuple[dict[str, ModelConfig], int, int, int, int, MonitoringConfi
                 f"Model '{entry['name']}' has invalid type '{entry['type']}'. "
                 f"Must be one of: {sorted(_VALID_TYPES)}"
             )
+        command = entry.get("command") or []
+        if isinstance(command, str):
+            command = shlex.split(command)
+        if command and entry["type"] != "decision":
+            raise ValueError(
+                f"Model '{entry['name']}': 'command' is only supported for type 'decision'"
+            )
         models[entry["name"]] = ModelConfig(
             name=entry["name"],
             type=entry["type"],
@@ -96,6 +112,8 @@ def _load() -> tuple[dict[str, ModelConfig], int, int, int, int, MonitoringConfi
             context_length=entry.get("context_length", 0),
             max_kv_cache_size=entry.get("max_kv_cache_size", 0),
             extra_body=entry.get("extra_body", {}),
+            command=[str(arg) for arg in command],
+            upstream_model=entry.get("upstream_model", ""),
         )
 
     # Monitoring settings (optional section in models.yaml)

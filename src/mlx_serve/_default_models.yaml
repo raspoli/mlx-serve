@@ -9,7 +9,11 @@
 #   "embedding"      -> in-process via mlx-embeddings
 #   "tts"            -> in-process via mlx-audio
 #   "stt"            -> in-process via mlx-whisper
-#   "decision"       -> in-process via laya_mlx (typed decisions: choice/score/noul)
+#   "decision"       -> in-process via laya_mlx (typed decisions: choice/score/noul),
+#                       or an external server when `command` is set
+# command:           decision only: server to spawn; must listen on {port} and serve
+#                    POST /v1/systemone. {port} and {hf_path} are filled in.
+# upstream_model:    "model" value sent to that server (default: hf_path)
 # context_length:    max output tokens per response (0 = server default)
 # max_kv_cache_size: KV cache token capacity (0 = no limit)
 
@@ -42,3 +46,9 @@ models: []
   # - name: laya-multilingual
   #   type: decision
   #   hf_path: aac6fef/laya-multilingual-mlx
+  #
+  # - name: d3-mini
+  #   type: decision
+  #   hf_path: vllm-sr/d3-mini
+  #   command: omlx serve --port {port}
+  #   upstream_model: d3-mini
