@@ -988,7 +988,10 @@ async def systemone(request: Request) -> dict:
         body["model"] = model_cfg.upstream_model or model_cfg.hf_path
         try:
             resp = await _HTTP_CLIENT.post(
-                f"http://127.0.0.1:{config.MLX_PORT}/v1/systemone", json=body
+                f"http://127.0.0.1:{config.MLX_PORT}/v1/systemone",
+                json=body,
+                # oMLX 0.8.9 answers 404 to every request after the first on a connection.
+                headers={"Connection": "close"},
             )
             result, status_code = resp.json(), resp.status_code
         except (httpx.HTTPError, ValueError) as exc:

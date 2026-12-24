@@ -26,6 +26,8 @@ class H(BaseHTTPRequestHandler):
         self.reply(404, {"detail": "Not Found"})
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers.get("Connection") != "close":  # like oMLX 0.8.9 on a reused connection
+            return self.reply(404, {"detail": "Not Found"})
         if body["state"] == "too long":
             return self.reply(422, {"detail": "state too long"})
         self.reply(200, {"model": body["model"], "answers": {}, "echo": body})
